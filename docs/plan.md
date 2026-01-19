@@ -226,10 +226,133 @@ voicecodemanager/
 
 ## Open Questions
 
-1. Exact Claude Code hook API surface - need to review docs
+1. ~~Exact Claude Code hook API surface - need to review docs~~ ✅ Documented below
 2. LiveKit Agents console mode specifics
 3. Best approach for realtime LLM key configuration (env vars vs config file)
 4. How to handle rapid successive approvals without being annoying
+
+## Claude Code Hooks Reference
+
+### All 8 Hook Events
+
+| Event | Trigger | Can Block? | Use for VoiceCodeManager |
+|-------|---------|------------|--------------------------|
+| **PreToolUse** | Before tool execution | ✅ Yes | **Primary hook** - intercept permission requests |
+| **PostToolUse** | After tool completes | ✅ Yes | Notify completion, log results |
+| **PermissionRequest** | When user sees permission dialog | ✅ Yes | Auto-approve/deny from voice response |
+| **UserPromptSubmit** | When user submits a prompt | ✅ Yes | Could intercept prompts |
+| **Stop** | When agent finishes responding | ✅ Yes | Notify session end |
+| **SubagentStop** | When subagents finish | ✅ Yes | Track subagent completion |
+| **SessionStart** | Session begins/resumes | ❌ No | Load context, initialize connection to hub |
+| **Notification** | Claude sends alerts | ❌ No | Forward notifications to voice |
+
+### Key Hooks for Permission Interception
+
+For the MVP, **PreToolUse** and **PermissionRequest** are the critical hooks.
+
+#### Configuration Example
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/voicecodemanager/hook_handler.py",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### Hook Input (stdin JSON)
+
+The hook script receives JSON on stdin with the following structure:
+
+```json
+{
+  "session_id": "abc123",
+  "cwd": "/home/user/project",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "npm install lodash",
+    "description": "Install lodash package"
+  },
+  "tool_use_id": "toolu_01ABC..."
+}
+```
+
+### Control Responses
+
+**Allow (approved via voice):**
+```json
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "permissionDecision": "allow",
+    "permissionDecisionReason": "Approved by developer via voice"
+  }
+}
+```
+
+**Deny (rejected via voice):**
+```json
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "permissionDecision": "deny",
+    "permissionDecisionReason": "Denied by developer: wait until I review"
+  }
+}
+```
+
+**Ask (show permission dialog - default):**
+```json
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "permissionDecision": "ask"
+  }
+}
+```
+
+### Matchers
+
+- Exact: `"Bash"`, `"Write"`, `"Edit"`
+- OR pattern: `"Edit|Write|Bash"`
+- Wildcard: `"mcp__*"`, `"Notebook.*"`
+- All tools: `"*"` or `""`
+
+### Configuration Locations
+
+1. **User-level**: `~/.claude/settings.json`
+2. **Project-level**: `.claude/settings.json`
+3. **Local (not committed)**: `.claude/settings.local.json`
+
+### Environment Variables
+
+- `CLAUDE_PROJECT_DIR` - Project root directory
+- `CLAUDE_ENV_FILE` - For persisting env vars (SessionStart only)
+
+### Exit Code Behavior
+
+| Code | Effect |
+|------|--------|
+| **0** | Success, JSON output parsed |
+| **2** | **Blocks tool execution**, stderr shown as error |
+| Other | Non-blocking error, continues |
+
+### References
+
+- [Claude Code Hooks Official Docs](https://code.claude.com/docs/en/hooks)
+- [claude-code-hooks-mastery](https://github.com/disler/claude-code-hooks-mastery)
+- [Claude Agent SDK Hooks](https://platform.claude.com/docs/en/agent-sdk/hooks)
 
 ## Future Roadmap (Post-MVP)
 
